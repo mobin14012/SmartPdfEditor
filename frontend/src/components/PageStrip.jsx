@@ -6,25 +6,42 @@ import { pageSourceLabel } from "../lib/pdfUtils";
 function InsertSlot({
   index,
   active,
+  isFocused,
+  canInsert,
   draggingPageId,
   isDropTarget,
   onInsert,
   onDragOver,
   onDrop,
 }) {
+  const disabled = Boolean(draggingPageId) || !canInsert;
+
+  const slotLabel = (() => {
+    if (draggingPageId) {
+      return `Drop page at position ${index + 1}`;
+    }
+
+    if (!canInsert) {
+      return "Switch to Insert mode to add pages";
+    }
+
+    return `Insert page at position ${index + 1}`;
+  })();
+
   return (
     <div
-      className={`insert-slot ${active ? "insert-slot-active" : ""} ${isDropTarget ? "insert-slot-drop-target" : ""}`}
+      id={`insert-slot-${index + 1}`}
+      className={`insert-slot ${active ? "insert-slot-active" : ""} ${isDropTarget ? "insert-slot-drop-target" : ""} ${isFocused ? "insert-slot-focused" : ""}`}
       onDragOver={(event) => onDragOver(event, index)}
       onDrop={(event) => onDrop(event, index)}
     >
       <button
         type="button"
         className="btn-secondary w-full"
-        disabled={Boolean(draggingPageId)}
+        disabled={disabled}
         onClick={() => onInsert(index)}
       >
-        {draggingPageId ? `Drop page at position ${index + 1}` : `Insert page at position ${index + 1}`}
+        {slotLabel}
       </button>
     </div>
   );
@@ -35,6 +52,8 @@ function PageCard({
   page,
   pageNumber,
   isDragging,
+  isFocused,
+  showDeleteAction,
   onDelete,
   onRotate,
   onDragStart,
@@ -44,7 +63,8 @@ function PageCard({
 
   return (
     <article
-      className={`page-card ${isDragging ? "page-card-dragging" : ""}`}
+      id={`page-card-${pageNumber}`}
+      className={`page-card ${isDragging ? "page-card-dragging" : ""} ${isFocused ? "page-card-focused" : ""}`}
       draggable
       onDragStart={(event) => onDragStart(event, page.id)}
       onDragEnd={onDragEnd}
@@ -76,15 +96,17 @@ function PageCard({
             ↻
           </button>
 
-          <button
-            type="button"
-            className="mini-btn"
-            onClick={() => onDelete(page.id)}
-            title="Delete page"
-            aria-label={`Delete page ${pageNumber}`}
-          >
-            Delete
-          </button>
+          {showDeleteAction ? (
+            <button
+              type="button"
+              className="mini-btn mini-btn-danger"
+              onClick={() => onDelete(page.id)}
+              title="Delete page"
+              aria-label={`Delete page ${pageNumber}`}
+            >
+              Delete
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -112,6 +134,9 @@ function PageCard({
 export default function PageStrip({
   pages,
   activeInsertIndex,
+  focusedInsertIndex,
+  focusedPageNumber,
+  editorMode,
   onInsert,
   onDelete,
   onRotate,
@@ -160,6 +185,8 @@ export default function PageStrip({
         key={`insert-${index}`}
         index={index}
         active={activeInsertIndex === index}
+        isFocused={focusedInsertIndex === index}
+        canInsert={editorMode === "insert"}
         draggingPageId={draggingPageId}
         isDropTarget={dropTargetIndex === index}
         onInsert={onInsert}
@@ -175,6 +202,8 @@ export default function PageStrip({
           page={pages[index]}
           pageNumber={index + 1}
           isDragging={draggingPageId === pages[index].id}
+          isFocused={focusedPageNumber === index + 1}
+          showDeleteAction={editorMode === "delete"}
           onDelete={onDelete}
           onRotate={onRotate}
           onDragStart={handleDragStart}

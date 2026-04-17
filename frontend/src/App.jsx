@@ -45,7 +45,7 @@ function buildOriginalPages(thumbs) {
 }
 
 
-function buildInsertedPdfAllPages({ bytes, assetKey, sourcePages, slotSize }) {
+function buildInsertedPdfPageEntries({ bytes, assetKey, sourcePages, slotSize }) {
   return sourcePages.map((sourcePage) => ({
     id: makeId("ins"),
     source: "inserted-pdf",
@@ -64,7 +64,8 @@ export default function App() {
   const [sourceFileName, setSourceFileName] = useState("");
   const [sourcePdfBytes, setSourcePdfBytes] = useState(null);
   const [pages, setPages] = useState([]);
-  const [undoStack, setUndoStack] = useState([]);
+  const [insertUndoStack, setInsertUndoStack] = useState([]);
+  const [deleteUndoStack, setDeleteUndoStack] = useState([]);
 
   const [busyMessage, setBusyMessage] = useState("Idle");
   const [errorMessage, setErrorMessage] = useState("");
@@ -72,6 +73,11 @@ export default function App() {
 
   const [isInsertModalOpen, setIsInsertModalOpen] = useState(false);
   const [insertIndex, setInsertIndex] = useState(0);
+
+  const [editorMode, setEditorMode] = useState("insert");
+  const [pageSearchInput, setPageSearchInput] = useState("");
+  const [focusedPageNumber, setFocusedPageNumber] = useState(-1);
+  const [focusedInsertIndex, setFocusedInsertIndex] = useState(-1);
 
   const [previewUrl, setPreviewUrl] = useState("");
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
@@ -86,6 +92,25 @@ export default function App() {
     [insertIndex, pages],
   );
 
+  const hasPages = pages.length > 0;
+  const maxInsertPosition = pages.length + 1;
+  const minInsertPosition = 1;
+
+  const normalizedSearchValue = Number(pageSearchInput);
+  const isSearchValueInteger = Number.isInteger(normalizedSearchValue);
+  const isSearchInRangeForInsert = isSearchValueInteger && normalizedSearchValue >= minInsertPosition && normalizedSearchValue <= maxInsertPosition;
+  const isSearchInRangeForDelete = isSearchValueInteger && normalizedSearchValue >= 1 && normalizedSearchValue <= pages.length;
+
+  const canGoToSearchTarget =
+    hasPages &&
+    (editorMode === "insert"
+      ? isSearchInRangeForInsert
+      : isSearchInRangeForDelete);
+
+  const searchHintText = editorMode === "insert"
+    ? `Enter position ${minInsertPosition}-${maxInsertPosition}`
+    : `Enter page ${hasPages ? `1-${pages.length}` : "1"}`;
+
   useEffect(
     () => () => {
       if (previewUrl) {
@@ -98,6 +123,11 @@ export default function App() {
   const clearPreview = () => {
     setPreviewUrl("");
     setIsPreviewModalOpen(false);
+  };
+
+  const clearSearchFocus = () => {
+    setFocusedInsertIndex(-1);
+    setFocusedPageNumber(-1);
   };
 
   const applyRotationToPage = (pdfPage, rotation) => {
@@ -235,14 +265,21 @@ export default function App() {
       setSourcePdfBytes(bytes);
       setSourceFileName(file.name);
       setPages(buildOriginalPages(thumbs));
-      setUndoStack([]);
+      setInsertUndoStack([]);
+      setDeleteUndoStack([]);
+      setEditorMode("insert");
+      setPageSearchInput("");
+      clearSearchFocus();
       setBusyMessage(`Loaded ${pdfDoc.numPages} pages.`);
     } catch (error) {
       setErrorMessage(error.message || "Failed to parse the PDF.");
       setSourcePdfBytes(null);
       setSourceFileName("");
       setPages([]);
-      setUndoStack([]);
+      setInsertUndoStack([]);
+      setDeleteUndoStack([]);
+      setPageSearchInput("");
+      clearSearchFocus();
       setBusyMessage("Idle");
     } finally {
       setIsProcessing(false);
@@ -250,6 +287,11 @@ export default function App() {
   };
 
   const openInsertModal = (index) => {
+    if (editorMode !== "insert") {
+      setErrorMessage("Switch to Insert mode to add new pages.");
+      return;
+    }
+
     if (!sourcePdfBytes) {
       setErrorMessage("Upload a source PDF before inserting new pages.");
       return;
@@ -261,6 +303,8 @@ export default function App() {
     }
 
     setInsertIndex(index);
+    setFocusedInsertIndex(index);
+    setFocusedPageNumber(-1);
     setIsInsertModalOpen(true);
   };
 
@@ -275,15 +319,47 @@ export default function App() {
 
     let pageEntry = null;
 
-    if (type === "pdf") {
-      pageEntry = {
-        ...baseEntry,
-        source: "inserted-pdf",
-        pdfBytes: data.bytes,
-        pdfPageIndex: data.pageIndex,
-        thumbnailUrl: data.thumbnailUrl,
+    if (type === "pdf" || type === "pdf-all") {
+      if (!Array.isArray(data.pages) || data.pages.length === 0) {
+        setErrorMessage("Inserted PDF has no pages to add.");
+        return;
+      }
+
+      if (insertedCount + data.pages.length > MAX_INSERTED_PAGES) {
+        setErrorMessage(`Insertion limit reached (${MAX_INSERTED_PAGES} pages).`);
+        return;
+      }
+
+      const insertedPdfEntries = buildInsertedPdfPageEntries({
+        bytes: data.bytes,
         assetKey: data.assetKey,
-      };
+        sourcePages: data.pages,
+        slotSize,
+      });
+
+      clearPreview();
+
+      setPages((currentPages) => {
+        const next = [...currentPages];
+        next.splice(insertIndex, 0, ...insertedPdfEntries);
+        return next;
+      });
+
+      setInsertUndoStack((stack) => [...stack, { entryIds: insertedPdfEntries.map((entry) => entry.id), kind: "insert" }]);
+
+      if (type === "pdf-all") {
+        setBusyMessage(`Inserted full PDF (${insertedPdfEntries.length} pages) at position ${insertIndex + 1}.`);
+      } else if (insertedPdfEntries.length > 1) {
+        setBusyMessage(`Inserted ${insertedPdfEntries.length} selected PDF pages at position ${insertIndex + 1}.`);
+      } else {
+        setBusyMessage(`Inserted page at position ${insertIndex + 1}.`);
+      }
+
+      setErrorMessage("");
+      setFocusedInsertIndex(insertIndex);
+      setFocusedPageNumber(-1);
+      setIsInsertModalOpen(false);
+      return;
     }
 
     if (type === "image") {
@@ -306,39 +382,6 @@ export default function App() {
       };
     }
 
-    if (type === "pdf-all") {
-      if (!Array.isArray(data.pages) || data.pages.length === 0) {
-        setErrorMessage("Inserted PDF has no pages to add.");
-        return;
-      }
-
-      if (insertedCount + data.pages.length > MAX_INSERTED_PAGES) {
-        setErrorMessage(`Insertion limit reached (${MAX_INSERTED_PAGES} pages).`);
-        return;
-      }
-
-      const fullPdfEntries = buildInsertedPdfAllPages({
-        bytes: data.bytes,
-        assetKey: data.assetKey,
-        sourcePages: data.pages,
-        slotSize,
-      });
-
-      clearPreview();
-
-      setPages((currentPages) => {
-        const next = [...currentPages];
-        next.splice(insertIndex, 0, ...fullPdfEntries);
-        return next;
-      });
-
-      setUndoStack((stack) => [...stack, { entryIds: fullPdfEntries.map((entry) => entry.id), kind: "insert" }]);
-      setBusyMessage(`Inserted full PDF (${fullPdfEntries.length} pages) at position ${insertIndex + 1}.`);
-      setErrorMessage("");
-      setIsInsertModalOpen(false);
-      return;
-    }
-
     if (!pageEntry) {
       return;
     }
@@ -351,23 +394,26 @@ export default function App() {
       return next;
     });
 
-    setUndoStack((stack) => [...stack, { entryIds: [pageEntry.id], kind: "insert" }]);
+    setInsertUndoStack((stack) => [...stack, { entryIds: [pageEntry.id], kind: "insert" }]);
     setBusyMessage(`Inserted page at position ${insertIndex + 1}.`);
     setErrorMessage("");
+    setFocusedInsertIndex(insertIndex);
+    setFocusedPageNumber(-1);
     setIsInsertModalOpen(false);
   };
 
   const handleUndoLastInsert = () => {
-    if (!undoStack.length) {
+    if (!insertUndoStack.length) {
       setErrorMessage("No insert actions to undo.");
       return;
     }
 
-    const lastAction = undoStack[undoStack.length - 1];
+    const lastAction = insertUndoStack[insertUndoStack.length - 1];
     const idsToRemove = lastAction.entryIds || (lastAction.entryId ? [lastAction.entryId] : []);
     clearPreview();
     setPages((currentPages) => currentPages.filter((page) => !idsToRemove.includes(page.id)));
-    setUndoStack((stack) => stack.slice(0, -1));
+    setInsertUndoStack((stack) => stack.slice(0, -1));
+    clearSearchFocus();
     if (idsToRemove.length > 1) {
       setBusyMessage(`Last insertion has been undone (${idsToRemove.length} pages removed).`);
     } else {
@@ -377,9 +423,18 @@ export default function App() {
   };
 
   const handleDeletePage = (pageId) => {
+    const deletedIndex = pages.findIndex((page) => page.id === pageId);
+    if (deletedIndex < 0) {
+      setErrorMessage("Selected page was not found.");
+      return;
+    }
+
+    const deletedPageNumber = deletedIndex + 1;
+    const deletedPage = pages[deletedIndex];
+
     clearPreview();
     setPages((currentPages) => currentPages.filter((page) => page.id !== pageId));
-    setUndoStack((stack) =>
+    setInsertUndoStack((stack) =>
       stack
         .map((action) => ({
           ...action,
@@ -387,7 +442,42 @@ export default function App() {
         }))
         .filter((action) => (action.entryIds || []).length > 0),
     );
-    setBusyMessage("Page removed.");
+    setDeleteUndoStack((stack) => [...stack, { kind: "delete", page: deletedPage, index: deletedIndex }]);
+    setFocusedPageNumber(-1);
+    setFocusedInsertIndex(Math.max(0, deletedIndex));
+    setBusyMessage(`Page ${deletedPageNumber} removed.`);
+    setErrorMessage("");
+  };
+
+  const handleUndoLastDelete = () => {
+    if (!deleteUndoStack.length) {
+      setErrorMessage("No delete actions to undo.");
+      return;
+    }
+
+    const lastAction = deleteUndoStack[deleteUndoStack.length - 1];
+    const pageToRestore = lastAction?.page;
+
+    if (!pageToRestore) {
+      setErrorMessage("Deleted page data could not be restored.");
+      return;
+    }
+
+    const requestedIndex = Number.isInteger(lastAction.index) ? lastAction.index : pages.length;
+
+    clearPreview();
+    setPages((currentPages) => {
+      const restoreIndex = Math.max(0, Math.min(requestedIndex, currentPages.length));
+      const next = [...currentPages];
+      next.splice(restoreIndex, 0, pageToRestore);
+      return next;
+    });
+
+    setDeleteUndoStack((stack) => stack.slice(0, -1));
+    setFocusedPageNumber(requestedIndex + 1);
+    setFocusedInsertIndex(-1);
+    setBusyMessage(`Last deleted page restored to position ${requestedIndex + 1}.`);
+    setErrorMessage("");
   };
 
   const handleRotatePage = (pageId, delta) => {
@@ -432,8 +522,83 @@ export default function App() {
 
     if (nextPosition !== null) {
       clearPreview();
+      clearSearchFocus();
       setBusyMessage(`Page moved to position ${nextPosition}.`);
     }
+  };
+
+  const handleModeChange = (nextMode) => {
+    setEditorMode(nextMode);
+    setErrorMessage("");
+    clearSearchFocus();
+
+    if (nextMode === "delete") {
+      setIsInsertModalOpen(false);
+    }
+  };
+
+  const handleGoToPageTarget = () => {
+    if (!hasPages) {
+      setErrorMessage("Upload a source PDF before using page search.");
+      return;
+    }
+
+    if (!canGoToSearchTarget) {
+      setErrorMessage(
+        editorMode === "insert"
+          ? `Enter a valid insertion position (${minInsertPosition}-${maxInsertPosition}).`
+          : `Enter a valid page number to delete (${1}-${pages.length}).`,
+      );
+      return;
+    }
+
+    const targetValue = Number(pageSearchInput);
+
+    if (editorMode === "insert") {
+      const insertSlotIndex = targetValue - 1;
+      setFocusedInsertIndex(insertSlotIndex);
+      setFocusedPageNumber(-1);
+      setInsertIndex(insertSlotIndex);
+      setBusyMessage(`Focused insertion position ${targetValue}.`);
+      setErrorMessage("");
+
+      const slotElement = document.getElementById(`insert-slot-${targetValue}`);
+      if (slotElement) {
+        slotElement.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+
+    setFocusedPageNumber(targetValue);
+    setFocusedInsertIndex(-1);
+    setBusyMessage(`Focused page ${targetValue} for delete action.`);
+    setErrorMessage("");
+
+    const pageElement = document.getElementById(`page-card-${targetValue}`);
+    if (pageElement) {
+      pageElement.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+
+  const handleDeleteBySearch = () => {
+    if (editorMode !== "delete") {
+      setErrorMessage("Switch to Delete mode before removing a page by number.");
+      return;
+    }
+
+    if (!isSearchInRangeForDelete) {
+      setErrorMessage(`Enter a valid page number to delete (${1}-${pages.length}).`);
+      return;
+    }
+
+    const targetPageNumber = Number(pageSearchInput);
+    const page = pages[targetPageNumber - 1];
+    if (!page) {
+      setErrorMessage("Selected page was not found.");
+      return;
+    }
+
+    handleDeletePage(page.id);
   };
 
   const handlePreviewFinalPdf = async () => {
@@ -543,6 +708,71 @@ export default function App() {
 
             <div className="glass-panel p-4">
               <p className="font-display text-2xl leading-none text-slate-900">Actions</p>
+
+              <div className="mt-4 rounded-xl border border-slate-200 bg-white/85 p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Editor mode</p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    className={`mode-btn ${editorMode === "insert" ? "mode-btn-active" : ""}`}
+                    onClick={() => handleModeChange("insert")}
+                  >
+                    Insert
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-btn ${editorMode === "delete" ? "mode-btn-active-delete" : ""}`}
+                    onClick={() => handleModeChange("delete")}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-3 rounded-xl border border-slate-200 bg-white/85 p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  {editorMode === "insert" ? "Find insert position" : "Find page to delete"}
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={editorMode === "insert" ? maxInsertPosition : Math.max(pages.length, 1)}
+                    value={pageSearchInput}
+                    onChange={(event) => setPageSearchInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        handleGoToPageTarget();
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    placeholder={searchHintText}
+                    disabled={!hasPages}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!hasPages}
+                    onClick={handleGoToPageTarget}
+                  >
+                    Go
+                  </button>
+                </div>
+
+                {editorMode === "delete" ? (
+                  <button
+                    type="button"
+                    className="btn-danger mt-2 w-full"
+                    disabled={isProcessing || !isSearchInRangeForDelete}
+                    onClick={handleDeleteBySearch}
+                  >
+                    Delete searched page
+                  </button>
+                ) : (
+                  <p className="mt-2 text-xs text-slate-500">Use Go to jump/highlight, then use insertion rails.</p>
+                )}
+              </div>
+
               <div className="mt-4 grid gap-2">
                 <button
                   type="button"
@@ -565,10 +795,13 @@ export default function App() {
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={isProcessing || undoStack.length === 0}
-                  onClick={handleUndoLastInsert}
+                  disabled={
+                    isProcessing ||
+                    (editorMode === "insert" ? insertUndoStack.length === 0 : deleteUndoStack.length === 0)
+                  }
+                  onClick={editorMode === "insert" ? handleUndoLastInsert : handleUndoLastDelete}
                 >
-                  Undo last insert
+                  {editorMode === "insert" ? "Undo last insert" : "Undo last delete"}
                 </button>
               </div>
 
@@ -580,6 +813,7 @@ export default function App() {
                   <li>- Encrypted PDFs are rejected</li>
                   <li>- Drag pages to reorder before export</li>
                   <li>- Rotate pages in 90 degree steps</li>
+                  <li>- Use modes to switch between Insert and Delete</li>
                 </ul>
               </div>
             </div>
@@ -593,7 +827,11 @@ export default function App() {
             <div className="mb-3 flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Page sequence editor</p>
-                <p className="text-sm text-slate-600">Click insertion rails to add pages, drag cards to reorder.</p>
+                <p className="text-sm text-slate-600">
+                  {editorMode === "insert"
+                    ? "Insert mode: click rails to add pages, drag cards to reorder."
+                    : "Delete mode: use page controls or search to remove pages."}
+                </p>
               </div>
             </div>
 
@@ -603,6 +841,7 @@ export default function App() {
                 <ul className="mt-1 space-y-0.5">
                   <li>- Drag any page card and drop on a rail to reorder.</li>
                   <li>- Rotate pages with ↺ / ↻ buttons.</li>
+                  <li>- Use the mode switch for insert/delete workflows.</li>
                   <li>- Preview checks the exact final PDF before download.</li>
                 </ul>
               </div>
@@ -612,6 +851,9 @@ export default function App() {
               <PageStrip
                 pages={pages}
                 activeInsertIndex={isInsertModalOpen ? insertIndex : -1}
+                focusedInsertIndex={focusedInsertIndex}
+                focusedPageNumber={focusedPageNumber}
+                editorMode={editorMode}
                 onInsert={openInsertModal}
                 onDelete={handleDeletePage}
                 onRotate={handleRotatePage}

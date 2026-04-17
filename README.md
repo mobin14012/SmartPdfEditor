@@ -10,7 +10,8 @@ The app uses a Python backend for serving and a React + Tailwind frontend for th
 - Thumbnail previews for every source page via pdf.js.
 - Insert points before, between, and after all pages.
 - Insert options:
-  - PDF page (choose specific page index).
+  - PDF page(s) (choose one or multiple source pages).
+  - Whole PDF (insert all pages in order).
   - JPG/PNG image converted into a PDF page.
   - Blank page.
 - Multiple insert operations before export.

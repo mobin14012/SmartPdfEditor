@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   MAX_PDF_SIZE_BYTES,
@@ -38,8 +38,6 @@ export default function InsertModal({
 
   const waitForUi = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  const pdfDocRef = useRef(null);
-
   useEffect(() => {
     if (!isOpen) {
       setMode("pdf");
@@ -48,7 +46,6 @@ export default function InsertModal({
       setProgressMessage("");
       setPdfState(null);
       setImageState(null);
-      pdfDocRef.current = null;
     }
   }, [isOpen]);
 
@@ -79,7 +76,6 @@ export default function InsertModal({
       const bytes = await fileToUint8Array(file);
       await ensurePdfIsReadable(bytes);
       const pdfDoc = await openPdfJsDocument(bytes);
-      pdfDocRef.current = pdfDoc;
 
       const allPages = [];
 
@@ -104,7 +100,7 @@ export default function InsertModal({
         bytes,
         fileName: file.name,
         pageCount: pdfDoc.numPages,
-        selectedPage: 1,
+        selectedPageIndices: firstPreview ? [0] : [],
         previewUrl: firstPreview?.thumbnailUrl || "",
         pageWidth: firstPreview?.pageWidth || referenceSize.width,
         pageHeight: firstPreview?.pageHeight || referenceSize.height,
@@ -120,28 +116,75 @@ export default function InsertModal({
     }
   };
 
-  const handlePdfPageSelection = (value) => {
+  const handleTogglePdfPage = (pageIndex) => {
     if (!pdfState) {
       return;
     }
 
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > pdfState.pageCount) {
+    setPdfState((current) => {
+      if (!current) {
+        return current;
+      }
+
+      const currentlySelected = current.selectedPageIndices || [];
+      const isAlreadySelected = currentlySelected.includes(pageIndex);
+
+      if (isAlreadySelected && currentlySelected.length === 1) {
+        return current;
+      }
+
+      const nextSelected = isAlreadySelected
+        ? currentlySelected.filter((value) => value !== pageIndex)
+        : [...currentlySelected, pageIndex].sort((a, b) => a - b);
+
+      const previewPage = current.allPages[nextSelected[0]] || current.allPages[0];
+
+      return {
+        ...current,
+        selectedPageIndices: nextSelected,
+        previewUrl: previewPage?.thumbnailUrl || current.previewUrl,
+        pageWidth: previewPage?.pageWidth || current.pageWidth,
+        pageHeight: previewPage?.pageHeight || current.pageHeight,
+      };
+    });
+  };
+
+  const handleSelectAllPdfPages = () => {
+    if (!pdfState) {
       return;
     }
 
-    const selected = pdfState.allPages?.[parsed - 1];
-    if (!selected) {
+    setPdfState((current) => {
+      if (!current) {
+        return current;
+      }
+
+      return {
+        ...current,
+        selectedPageIndices: current.allPages.map((item) => item.pageIndex),
+      };
+    });
+  };
+
+  const handleKeepFirstPdfPage = () => {
+    if (!pdfState?.allPages?.length) {
       return;
     }
 
-    setPdfState((current) => ({
-      ...current,
-      selectedPage: parsed,
-      previewUrl: selected.thumbnailUrl,
-      pageWidth: selected.pageWidth,
-      pageHeight: selected.pageHeight,
-    }));
+    const firstPage = pdfState.allPages[0];
+    setPdfState((current) => {
+      if (!current) {
+        return current;
+      }
+
+      return {
+        ...current,
+        selectedPageIndices: [0],
+        previewUrl: firstPage.thumbnailUrl,
+        pageWidth: firstPage.pageWidth,
+        pageHeight: firstPage.pageHeight,
+      };
+    });
   };
 
   const handleImagePick = async (file) => {
@@ -188,15 +231,31 @@ export default function InsertModal({
         return;
       }
 
+      const selectedPages = (pdfState.selectedPageIndices || [])
+        .map((pageIndex) => pdfState.allPages[pageIndex])
+        .filter(Boolean);
+
+      if (!selectedPages.length) {
+        setError("Select at least one PDF page to insert.");
+        return;
+      }
+
+      if (selectedPages.length > remainingInsertCapacity) {
+        setError(`You selected ${selectedPages.length} pages, but only ${remainingInsertCapacity} insert slots remain.`);
+        return;
+      }
+
       await onConfirm({
         type: "pdf",
         data: {
           bytes: pdfState.bytes,
-          pageIndex: pdfState.selectedPage - 1,
-          thumbnailUrl: pdfState.previewUrl,
-          sourcePageWidth: pdfState.pageWidth,
-          sourcePageHeight: pdfState.pageHeight,
           assetKey: pdfState.assetKey,
+          pages: selectedPages.map((item) => ({
+            pageIndex: item.pageIndex,
+            thumbnailUrl: item.thumbnailUrl,
+            pageWidth: item.pageWidth,
+            pageHeight: item.pageHeight,
+          })),
         },
       });
       return;
@@ -253,8 +312,17 @@ export default function InsertModal({
 
   const positionLabel = `Insert at position ${insertIndex + 1} of ${pageCount + 1}`;
   const sizeLabel = `${Math.round(referenceSize.width)} x ${Math.round(referenceSize.height)} pt`;
+  const selectedPdfPageCount = pdfState?.selectedPageIndices?.length || 0;
+  const isPdfSelectionOverLimit = Boolean(
+    mode === "pdf" && selectedPdfPageCount > remainingInsertCapacity,
+  );
   const isWholePdfOverLimit = Boolean(pdfState && pdfState.pageCount > remainingInsertCapacity);
-  const canConfirm = !parsing && !busy && !(mode === "pdf-all" && isWholePdfOverLimit);
+  const canConfirm =
+    !parsing &&
+    !busy &&
+    !(mode === "pdf-all" && isWholePdfOverLimit) &&
+    !(mode === "pdf" && isPdfSelectionOverLimit) &&
+    !(mode === "pdf" && selectedPdfPageCount <= 0);
 
   const confirmLabel = (() => {
     if (parsing || busy) {
@@ -263,6 +331,10 @@ export default function InsertModal({
 
     if (mode === "pdf-all") {
       return "Insert full PDF";
+    }
+
+    if (mode === "pdf" && selectedPdfPageCount > 1) {
+      return `Insert ${selectedPdfPageCount} pages`;
     }
 
     return "Insert page";
@@ -321,18 +393,49 @@ export default function InsertModal({
                 <>
                   {mode === "pdf" ? (
                     <>
-                      <label className="block text-sm font-semibold text-slate-700" htmlFor="pdf-page-selector">
-                        Pick source page (1 to {pdfState.pageCount})
-                      </label>
-                      <input
-                        id="pdf-page-selector"
-                        type="number"
-                        min={1}
-                        max={pdfState.pageCount}
-                        value={pdfState.selectedPage}
-                        onChange={(event) => handlePdfPageSelection(event.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      />
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                        Selected pages: {selectedPdfPageCount} of {pdfState.pageCount}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="btn-secondary" onClick={handleSelectAllPdfPages}>
+                          Select all
+                        </button>
+                        <button type="button" className="btn-secondary" onClick={handleKeepFirstPdfPage}>
+                          Keep first only
+                        </button>
+                      </div>
+
+                      <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white p-2">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {pdfState.allPages.map((item) => {
+                            const isSelected = (pdfState.selectedPageIndices || []).includes(item.pageIndex);
+
+                            return (
+                              <button
+                                key={`pick-${item.pageIndex}`}
+                                type="button"
+                                className={`rounded-lg border p-2 text-left text-xs transition ${
+                                  isSelected
+                                    ? "border-cyan-600 bg-cyan-50 text-cyan-900"
+                                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                                }`}
+                                onClick={() => handleTogglePdfPage(item.pageIndex)}
+                              >
+                                <img
+                                  src={item.thumbnailUrl}
+                                  alt={`PDF page ${item.pageIndex + 1}`}
+                                  className="h-24 w-full rounded object-contain"
+                                />
+                                <div className="mt-1 flex items-center justify-between gap-2">
+                                  <span>Page {item.pageIndex + 1}</span>
+                                  <span className="text-[10px] font-semibold uppercase">{isSelected ? "Selected" : "Pick"}</span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </>
                   ) : (
                     <div className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-sm text-cyan-900">
@@ -379,6 +482,12 @@ export default function InsertModal({
         {mode === "pdf-all" && isWholePdfOverLimit ? (
           <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
             The selected PDF has {pdfState?.pageCount || 0} pages, but only {remainingInsertCapacity} insert slots remain.
+          </p>
+        ) : null}
+
+        {mode === "pdf" && isPdfSelectionOverLimit ? (
+          <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            You selected {selectedPdfPageCount} pages, but only {remainingInsertCapacity} insert slots remain.
           </p>
         ) : null}
 
