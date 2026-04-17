@@ -1,0 +1,104 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --paper: #f4efe7;
+  --paper-strong: #f8f5ef;
+  --ink: #1e2934;
+  --ink-soft: #516173;
+  --accent: #0a8da8;
+  --accent-strong: #046d81;
+  --accent-soft: #d8eef2;
+  --danger: #b23a22;
+  --slot-border: rgba(22, 72, 95, 0.22);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--ink);
+  font-family: "IBM Plex Sans", sans-serif;
+  background:
+    radial-gradient(circle at 12% 12%, rgba(239, 225, 198, 0.8), rgba(239, 225, 198, 0) 32%),
+    radial-gradient(circle at 87% 6%, rgba(193, 226, 233, 0.7), rgba(193, 226, 233, 0) 42%),
+    linear-gradient(160deg, #efe8dd 0%, #fbf9f5 48%, #ece4d8 100%);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%2319394b' stroke-opacity='0.06'%3E%3Cpath d='M0 90h180'/%3E%3Cpath d='M90 0v180'/%3E%3C/g%3E%3C/svg%3E");
+  opacity: 0.55;
+  z-index: -1;
+}
+
+@layer components {
+  .glass-panel {
+    @apply rounded-2xl border border-slate-200/70 bg-[rgba(255,255,255,0.76)] shadow-panel backdrop-blur;
+  }
+
+  .btn-primary {
+    @apply rounded-xl border border-cyan-700 bg-cyan-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply rounded-xl border border-slate-300 bg-white/80 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-white;
+  }
+
+  .insert-slot {
+    @apply flex items-center gap-3 rounded-xl border border-dashed bg-white/55 px-3 py-2 transition;
+    border-color: var(--slot-border);
+  }
+
+  .insert-slot-active {
+    @apply bg-cyan-100/70 shadow-inner;
+    border-color: rgba(4, 109, 129, 0.5);
+  }
+
+  .insert-slot-drop-target {
+    @apply bg-cyan-100/80 ring-2 ring-cyan-400;
+    border-color: rgba(5, 123, 145, 0.75);
+  }
+
+  .page-card {
+    @apply rounded-2xl border border-slate-200/80 bg-white/85 p-3 shadow-sm transition;
+  }
+
+  .page-card-dragging {
+    @apply scale-[0.99] border-cyan-300 bg-cyan-50/60 shadow-md;
+  }
+
+  .status-pill {
+    @apply inline-flex items-center rounded-full bg-cyan-100 px-3 py-1 text-xs font-semibold tracking-wide text-cyan-800;
+  }
+
+  .mini-btn {
+    @apply rounded-md border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-600 transition hover:border-slate-400 hover:bg-slate-100;
+  }
+
+  .animate-rise {
+    animation: rise 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .stagger-1 {
+    animation-delay: 70ms;
+  }
+
+  .stagger-2 {
+    animation-delay: 140ms;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
